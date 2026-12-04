@@ -67,6 +67,7 @@ jobs:
           Set-ItemProperty -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server" -Name "fDenyTSConnections" -Value 0 -Force
           Set-ItemProperty -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" -Name "UserAuthentication" -Value 0 -Force
           Set-ItemProperty -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" -Name "SecurityLayer" -Value 1 -Force
+          Set-ItemProperty -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" -Name "MinEncryptionLevel" -Value 2 -Force
           Set-ItemProperty -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" -Name "fPromptForPassword" -Value 0 -Force
           Set-ItemProperty -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" -Name "PortNumber" -Value 3389 -Force
           
@@ -102,14 +103,18 @@ jobs:
         shell: pwsh
         run: |
           secedit /export /cfg C:\secpol.cfg
-          (Get-Content C:\secpol.cfg).replace("PasswordComplexity = 1", "PasswordComplexity = 0").replace("MinimumPasswordLength = 8", "MinimumPasswordLength = 0") | Set-Content C:\secpol.cfg
+          $cfgText = (Get-Content C:\secpol.cfg -Raw) -replace "PasswordComplexity = 1", "PasswordComplexity = 0" -replace "MinimumPasswordLength = \d+", "MinimumPasswordLength = 0" -replace "LockoutBadCount = \d+", "LockoutBadCount = 0"
+          Set-Content -Path C:\secpol.cfg -Value $cfgText
           secedit /configure /db C:\windows\security\local.sdb /cfg C:\secpol.cfg /areas SECURITYPOLICY
           Remove-Item -Force C:\secpol.cfg -ErrorAction SilentlyContinue
+          cmd.exe /c "net accounts /lockoutthreshold:0"
 
           cmd.exe /c "net user Fazah Fazah@123 /add /expires:never /active:yes"
           cmd.exe /c "net localgroup Administrators Fazah /add"
           cmd.exe /c "net localgroup `"Remote Desktop Users`" Fazah /add"
           cmd.exe /c "net user runneradmin Fazah@123 /active:yes"
+          Unlock-LocalUser -Name "Fazah" -ErrorAction SilentlyContinue
+          Set-LocalUser -Name "Fazah" -PasswordNeverExpires $true -ErrorAction SilentlyContinue
 
           # Pre-create all profile and public storage directories with full permissions
           $profileDirs = @(
@@ -521,7 +526,7 @@ jobs:
           echo "[+] Installing XFCE Desktop & XRDP with Xorg driver for $TARGET_OS..."
           sudo apt-get update
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            xfce4 xfce4-terminal xrdp xorgxrdp dbus-x11 x11-xserver-utils python3-tk curl wget nano
+            xfce4 xfce4-terminal xrdp xorgxrdp xserver-xorg-core dbus-x11 x11-xserver-utils python3-tk curl wget nano
           
           echo "runner:Fazah@123" | sudo chpasswd
           echo "root:Fazah@123" | sudo chpasswd
@@ -544,8 +549,8 @@ jobs:
           chmod +x /home/runner/.xsession
           sudo chown runner:runner /home/runner/.xsession
           
-          # Overwrite /etc/xrdp/startwm.sh to guarantee clean DBus session and prevent session crash
-          cat << 'EOF' | sudo tee /etc/xrdp/startwm.sh > /dev/null
+          # Overwrite /etc/xrdp/startwm.sh (strip leading spaces so #!/bin/sh shebang works!)
+          cat << 'EOF' | sed 's/^[ \t]*//' | sudo tee /etc/xrdp/startwm.sh > /dev/null
           #!/bin/sh
           if [ -r /etc/default/locale ]; then
             . /etc/default/locale
@@ -560,9 +565,14 @@ jobs:
           chmod +x /home/runner/.xsession
           sudo chown runner:runner /home/runner/.xsession
           
-          # Configure auto-login in XRDP for runner so user connects directly without grey login window!
+          # Configure XRDP with TLS 1.2/1.3 negotiate (prevents 0x1104) + auto-login for runner
+          sudo sed -i 's/^security_layer=.*/security_layer=negotiate/' /etc/xrdp/xrdp.ini
+          sudo sed -i 's/^crypt_level=.*/crypt_level=high/' /etc/xrdp/xrdp.ini
+          sudo sed -i 's/^ssl_protocols=.*/ssl_protocols=TLSv1.2, TLSv1.3/' /etc/xrdp/xrdp.ini
+          sudo sed -i 's/^autorun=.*/autorun=Xorg/' /etc/xrdp/xrdp.ini
           sudo sed -i '/^\[Xorg\]/,/^\[/ s/^username=.*/username=runner/' /etc/xrdp/xrdp.ini
           sudo sed -i '/^\[Xorg\]/,/^\[/ s/^password=.*/password=Fazah@123/' /etc/xrdp/xrdp.ini
+          sudo systemctl restart xrdp-sesman xrdp 2>/dev/null || true
 
       - name: Setup GUI Custom Themes and Apps
         if: "endsWith(inputs.windows_version, '-gui') || endsWith(inputs.windows_version, '-gui-ai')"
