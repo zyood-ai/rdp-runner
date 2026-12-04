@@ -107,14 +107,12 @@ jobs:
           Set-Content -Path C:\secpol.cfg -Value $cfgText
           secedit /configure /db C:\windows\security\local.sdb /cfg C:\secpol.cfg /areas SECURITYPOLICY
           Remove-Item -Force C:\secpol.cfg -ErrorAction SilentlyContinue
-          cmd.exe /c "net accounts /lockoutthreshold:0"
+          cmd.exe /c "net accounts /lockoutthreshold:0 /maxpwage:unlimited"
 
           cmd.exe /c "net user Fazah Fazah@123 /add /expires:never /active:yes"
           cmd.exe /c "net localgroup Administrators Fazah /add"
           cmd.exe /c "net localgroup `"Remote Desktop Users`" Fazah /add"
           cmd.exe /c "net user runneradmin Fazah@123 /active:yes"
-          Unlock-LocalUser -Name "Fazah" -ErrorAction SilentlyContinue
-          Set-LocalUser -Name "Fazah" -PasswordNeverExpires $true -ErrorAction SilentlyContinue
 
           # Pre-create all profile and public storage directories with full permissions
           $profileDirs = @(
